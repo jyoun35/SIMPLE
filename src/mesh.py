@@ -1,8 +1,9 @@
-import gmsh
+import gmsh # python API for Gmsh (https://gmsh.info/doc/texinfo/gmsh.html#Python-API)
 import numpy as np
 import matplotlib.pyplot as plt
 
-from collections import defaultdict
+from scipy.spatial import cKDTree # for efficient spatial searching
+from collections import defaultdict # automatically initialized dict
 from src.helpers import plot_mesh
 
 class Mesh:
@@ -18,6 +19,7 @@ class Mesh:
         self._build_connectivity() 
         self._compute_geom_params()
         self._determine_node_cells()
+        self._compute_wall_distance()
         if plot: plot_mesh(self)
 
     def _read_mesh(self):
@@ -225,10 +227,58 @@ class Mesh:
             # Add this cell to every node belonging to the cell
             for node_idx in cell:
                 self.node_cells[node_idx].append(cell_idx)
-                
 
-if __name__ == "__main__":
-    mesh = Mesh(".\\data\\meshes\\very_coarse_CMesh_NACA_2412.msh", plot=True)
-    print(f"# of Quad Cells: {mesh.n_cells}")
-    print(f"# of Internal Faces: {mesh.n_internal}")
-    print(f"# of Boundary Faces: {mesh.n_boundary}")
+    def _compute_wall_distance(self):
+        """
+        Determine distance from each cell centroid to the nearest wall face:
+        - self.wall_distance : (n_cells)
+        """
+
+        def _point_to_segment_distance(P, A, B):     
+            """
+            Compute shortest distance from point P to line segment A–B.     
+            
+            Handles projection falling outside [A, B] by clamping to endpoints [A, B].   
+            
+            Parameters:
+            - P: Cell centroid [x, y]
+            - A: First node of wall face [x, y]
+            - B: Second node of wall face [x, y]
+            """
+
+            AB = B - A      # AB vector
+            AP = P - A      # AP vector
+            denom = AB @ AB # squared length of AB
+
+            t = (AP @ AB) / denom    # fractional position along AB where the perpendicular projection of P lands   
+            t = np.clip(t, 0.0, 1.0) # clip to segment [A, B] to handle projection outside segment    
+
+            d = np.linalg.norm(AP - (t * AB)) # compute distance from P to the closest point on segment AB
+            
+            return d
+
+        # identify wall boundary faces (i.e. "no-slip-wall")
+        wall_faces = [(n1, n2, cell, name) for (n1, n2, cell, name) in self.boundary_faces if name == "no-slip-wall"]
+
+        # construct KD-tree (data structure designed for efficient nearby point search)
+        wall_centroids = np.array([self.face_centroids[(n1, n2, cell, name)] for (n1, n2, cell, name) in wall_faces])
+        tree = cKDTree(wall_centroids)
+        _, idxs = tree.query(self.cell_centroids, k=3)
+
+        # determine shortest distance to wall from the 'k' nearest candidates
+        self.wall_distance = np.empty(self.n_cells) # initialize array to store wall distance for every cell
+
+        for cell_idx, cell_centroid in enumerate(self.cell_centroids): # loop through every cell centroid
+            
+            d_min = np.inf
+            
+            # loop through the nearest faces (or face for k=1) for a given cell centroid
+            for face_idx in idxs[cell_idx]:
+
+                n1, n2, _, _ = wall_faces[face_idx] # return the nodes of the nearest wall centroid of the current cell centroid
+
+                d = _point_to_segment_distance(cell_centroid, self.node_coords[n1], self.node_coords[n2]) # computes distance from centroid to candidate wall face
+
+                if d < d_min: d_min = d
+            
+            self.wall_distance[cell_idx] = d_min

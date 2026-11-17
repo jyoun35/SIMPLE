@@ -23,18 +23,20 @@ def _compute_nodal_value(mesh, phi, node):
     return nodal_avg
 
 
-def compute_grad(mesh, u, v, p, BCs, field):
+def compute_grad(mesh, soln, BCs, field):
     """
     Cell-centered Green–Gauss gradients using nodal face value reconstruction.
     """
 
     # determine field to compute gradient for (needed for BCs)
     if field == "u":
-        phi = u
+        phi = soln.u
     elif field == "v":
-        phi = v
+        phi = soln.v
     elif field == "p" or field == "p_prime":
-        phi = p
+        phi = soln.p
+    elif field == "nu_tilde":
+        phi = soln.nu_tilde
     else:
         raise ValueError(f"Unknown field: {field}")
 
@@ -74,23 +76,26 @@ def compute_grad(mesh, u, v, p, BCs, field):
 
         # compute face value based on boundary condition type
         if field == "u":
-            u_cell = u[cell]
-            v_cell = v[cell]
+            u_cell = soln.u[cell]
+            v_cell = soln.v[cell]
             phi_f, _ = BCs[name].get_face_velocity(u_cell, v_cell, n_x, n_y)
 
         elif field == "v":
-            u_cell = u[cell]
-            v_cell = v[cell]
+            u_cell = soln.u[cell]
+            v_cell = soln.v[cell]
             _, phi_f = BCs[name].get_face_velocity(u_cell, v_cell, n_x, n_y)
 
         elif field == "p":
-            p_cell = p[cell]
+            p_cell = soln.p[cell]
             phi_f = BCs[name].get_face_pressure(p_cell, n_x, n_y)
 
         elif field == "p_prime":
-            p_prime_cell = p[cell]
+            p_prime_cell = soln.p[cell]
             phi_f = BCs[name].get_face_pressure_correction(p_prime_cell)
 
+        elif field == "nu_tilde":
+            nu_tilde_cell = soln.nu_tilde[cell]
+            phi_f = BCs[name].get_face_nu_tilde(nu_tilde_cell)
         else:
             raise ValueError(f"Unknown field: {field}")
 

@@ -14,7 +14,10 @@ class PressureOutlet(BoundaryCondition):
 
     def get_face_pressure(self, p_cell, n_x, n_y):
         return self.p # specified outlet pressure
-
+    
+    def get_face_nu_tilde(self, nu_tilde_cell):
+        return nu_tilde_cell
+    
     def get_face_pressure_correction(self, p_prime_cell):
         return 0.0  # p_f' = 0 at the outlet
 
@@ -61,3 +64,58 @@ class PressureOutlet(BoundaryCondition):
         flux = m_dot_star * face_length
 
         return flux
+
+    # ---------------- SA: Advective Flux (first-order upwind) ---------------- #
+    def sa_advective_flux(
+            self,
+            u_cell, v_cell,
+            nu_tilde_P,
+            n_x, n_y,
+            face_length,
+            cell_area_P,
+        ):
+
+        # zero-gradient velocity
+        u_f, v_f = self.get_face_velocity(u_cell, v_cell, n_x, n_y)   
+        m_dot = u_f * n_x + v_f * n_y                              
+
+        # zero-gradient nu_tilde
+        nu_tilde_f = self.get_face_nu_tilde(nu_tilde_cell=nu_tilde_P) 
+
+        if m_dot >= 0: # outflow
+            M_1_P = -m_dot * face_length * nu_tilde_P / cell_area_P
+            M_bar_1_PP = -m_dot * face_length / cell_area_P
+
+        else: # backflow
+            M_1_P = -m_dot * face_length * nu_tilde_f / cell_area_P 
+            M_bar_1_PP = 0 # freeze Jacobian to preserve M-type matrix
+
+        return M_1_P, M_bar_1_PP
+
+    # ---------------- SA: Conservative Diffusive Flux (divergence) ---------------- #
+    def sa_diffusive_1_flux(
+            self,
+            nu,
+            nu_tilde_P,
+            n_x, n_y,
+            face_centroid, face_length,
+            cell_centroid_P,
+            cell_area_P,
+            grad_nu_tilde_x_cell_P, grad_nu_tilde_y_cell_P,
+        ):
+
+        return 0, 0 # no diffusion across zero-gradient nu_tilde boundary
+
+    # ---------------- SA: Non-Conservative Diffusive Flux (weighted Laplacian) ---------------- #
+    def sa_diffusive_2_flux(
+            self,
+            nu,
+            nu_tilde_P,
+            n_x, n_y,
+            face_centroid, face_length,
+            cell_centroid_P,
+            cell_area_P,
+            grad_nu_tilde_x_cell_P, grad_nu_tilde_y_cell_P,
+        ):
+
+        return 0, 0 # no diffusion across zero-gradient nu_tilde boundary

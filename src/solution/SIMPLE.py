@@ -1,6 +1,8 @@
 from scipy.sparse import lil_matrix
 from scipy.sparse.linalg import spsolve
 
+from . initialize import Solution
+
 from src.numerics import (
     linear_interp,
     compute_grad,
@@ -71,7 +73,8 @@ def pressure_correction(mesh, A_u_inv, A_v_inv, p, U_star_u, U_star_v, BCs, corr
     b_p = np.zeros(n_cells)
 
     # cell-centered pressure gradient (needed for Rhie–Chow)
-    grad_p_x, grad_p_y = compute_grad(mesh, None, None, p, BCs, field="p")
+    temp_soln = Solution(u=None, v=None, p=p, nu_tilde=None, nu_t=None) # temporary solution object for gradient computation
+    grad_p_x, grad_p_y = compute_grad(mesh, temp_soln, BCs, field="p")
 
 
     # ================== INTERNAL FACES ================== #
@@ -246,7 +249,7 @@ def pressure_correction(mesh, A_u_inv, A_v_inv, p, U_star_u, U_star_v, BCs, corr
 def correct_v_and_p(iter, mesh, u, v, p,
                     U_star_u, U_star_v,
                     A_u_inv, A_v_inv, p_prime,
-                    URFs, BCs):
+                    URF, BCs):
     """
     Update the velocity and pressure:
         pᵏ⁺¹ = pᵏ + α_p · p'
@@ -254,14 +257,13 @@ def correct_v_and_p(iter, mesh, u, v, p,
     """
     
     # compute gradients of p' for the velocity update
-    grad_p_prime_x, grad_p_prime_y = compute_grad(
-        mesh, None, None, p_prime, BCs, field="p_prime"
-    )
+    temp_soln = Solution(u=None, v=None, p=p_prime, nu_tilde=None, nu_t=None) # temporary solution object for gradient computation
+    grad_p_prime_x, grad_p_prime_y = compute_grad(mesh, temp_soln, BCs, field="p_prime")
 
     # extract under-relaxation factors for this iterations
-    alpha_u_iter = _linear_urf(iter, URFs["alpha-u"])
-    alpha_v_iter = _linear_urf(iter, URFs["alpha-v"])
-    alpha_p_iter = _linear_urf(iter, URFs["alpha-p"])
+    alpha_u_iter = _linear_urf(iter, URF["alpha-u"])
+    alpha_v_iter = _linear_urf(iter, URF["alpha-v"])
+    alpha_p_iter = _linear_urf(iter, URF["alpha-p"])
 
     # update the solution
     u_new = u + alpha_u_iter * ((U_star_u - A_u_inv * grad_p_prime_x) - u)

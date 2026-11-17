@@ -1,5 +1,6 @@
 from .boundaries import BoundaryCondition
 from ..numerics import non_ortho_corr_flux
+from ..solution.SA import constants
 
 class SlipWall(BoundaryCondition):
     """No-penetration (U·n = 0), slip (∂U/∂n = 0) wall boundary condition."""
@@ -17,14 +18,17 @@ class SlipWall(BoundaryCondition):
     def get_face_pressure(self, p_cell, n_x, n_y):
         return p_cell  # zero-gradient pressure
 
+    def get_face_nu_tilde(self, nu_tilde_cell):
+        return nu_tilde_cell  # zero-gradient nu_tilde
+    
     def get_face_pressure_correction(self, p_prime_cell):
         return p_prime_cell  # zero-gradient pressure correction
 
     # ---------------- Convective ---------------- #
     def convective_face_flux(self, u_cell, v_cell, n_x, n_y, face_length):
         
-        # u·n = 0  =>  no convective flux
-        return 0.0, 0.0, 0.0, 0.0
+        # u·n = 0  ->  no convective flux
+        return 0, 0, 0, 0
 
     # ---------------- Diffusive ---------------- #
     def diffusive_face_flux(self,
@@ -76,3 +80,92 @@ class SlipWall(BoundaryCondition):
         
         # u·n = 0 -> no flux
         return 0.0
+
+    # ---------------- SA: Advective Flux (first-order upwind) ---------------- #
+    def sa_advective_flux(self, u_cell, v_cell, nu_tilde_P, n_x, n_y, face_length, cell_area_P):
+
+        # no advective flux -> zero contributions to both operator and Jacobian
+        M_1_P      = 0
+        M_bar_1_PP = 0
+
+        return M_1_P, M_bar_1_PP
+
+    # ---------------- SA: Conservative Diffusive Flux (divergence form) ---------------- #
+    def sa_diffusive_1_flux(
+            self,
+            nu,
+            nu_tilde_P,
+            n_x, n_y,
+            face_centroid, face_length,
+            cell_centroid_P,
+            cell_area_P,
+            grad_nu_tilde_x_cell_P, grad_nu_tilde_y_cell_P
+        ):
+
+        # non-orthogonal corrector at wall face
+        coeff_ortho_nu_tilde, explicit_non_ortho_nu_tilde = non_ortho_corr_flux(
+            n_x, n_y, face_centroid, face_length,
+            cell_centroid_P, face_centroid,
+            grad_nu_tilde_x_cell_P, grad_nu_tilde_x_cell_P,
+            grad_nu_tilde_y_cell_P, grad_nu_tilde_y_cell_P,
+        )
+
+        # get face values
+        nu_tilde_f = self.get_face_nu_tilde(nu_tilde_cell=nu_tilde_P)
+        combined_nu_f  = nu + nu_tilde_f      
+
+        # per-cell prefactor: [(1 + cb2) / sigma] / V_cell
+        coeff_1_cell_P = ((1 + constants.cb2) / constants.sigma) / cell_area_P
+
+        # pure gradient face flux (equal & opposite for P and N)
+        flux_f = combined_nu_f * (
+            coeff_ortho_nu_tilde * (nu_tilde_f - nu_tilde_P)
+            + explicit_non_ortho_nu_tilde
+        )
+
+        # explicit conservative diffusion term
+        M_2_P = coeff_1_cell_P * flux_f
+
+        # implicit conservative diffusion operator
+        M_bar_2_PP = -coeff_1_cell_P * combined_nu_f * coeff_ortho_nu_tilde
+
+        return M_2_P, M_bar_2_PP
+
+
+    # ---------------- SA: Diffusive Flux (2nd term) ---------------- #
+    def sa_diffusive_2_flux(
+            self, nu, nu_tilde_P,
+            n_x, n_y,
+            face_centroid, face_length,
+            cell_centroid_P, cell_area_P,
+            grad_nu_tilde_x_cell_P, grad_nu_tilde_y_cell_P,
+        ):
+
+        # non-orthogonal corrector at wall face
+        coeff_ortho_nu_tilde, explicit_non_ortho_nu_tilde = non_ortho_corr_flux(
+            n_x, n_y, 
+            face_centroid, face_length,
+            cell_centroid_P, face_centroid,
+            grad_nu_tilde_x_cell_P, grad_nu_tilde_x_cell_P,
+            grad_nu_tilde_y_cell_P, grad_nu_tilde_y_cell_P,
+        )
+
+        # get face value
+        nu_tilde_f = self.get_face_nu_tilde(nu_tilde_cell=nu_tilde_P) 
+
+        # per-cell prefactor:  [-cb2 / sigma] / V_cell
+        coeff_2_cell_P = -(constants.cb2 / constants.sigma) / cell_area_P
+
+        # cell-centered (nu + nu_tilde)
+        combined_nu_P  = nu + nu_tilde_P
+
+        # pure gradient face flux (equal & opposite for P and N)
+        flux_f = coeff_ortho_nu_tilde * (nu_tilde_f - nu_tilde_P) + explicit_non_ortho_nu_tilde
+
+        # explicit non-conservative diffusion term
+        M_3_P = coeff_2_cell_P * combined_nu_P * flux_f
+
+        # implicit non-conservative diffusion operator
+        M_bar_3_PP = -coeff_2_cell_P * combined_nu_P * coeff_ortho_nu_tilde
+
+        return M_3_P, M_bar_3_PP

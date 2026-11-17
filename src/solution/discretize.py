@@ -3,30 +3,31 @@ from src.numerics import compute_grad, linear_interp, rhie_and_chow_interp, non_
 
 import numpy as np
 
-
 def build_momentum_matrix(iter, mesh, soln, mu, BCs, A_u_inv, A_v_inv):
     """
     Build the spatial operator of the discretized incompressible N-S eqns,
     i.e. the M in M·U = -∇p.
     """
-
+    
     # extract current solution
     u = soln.u
     v = soln.v
     p = soln.p
+    nu_t = soln.nu_t
+    mu_eff = mu + nu_t # effective viscosity (molecular + turbulent)
 
     # initialize spatial operator matrices
     M_u = lil_matrix((mesh.n_cells, mesh.n_cells))
     M_v = lil_matrix((mesh.n_cells, mesh.n_cells))
 
     # pressure gradient source (integral form; divide by area at the end)
-    grad_p_x, grad_p_y = compute_grad(mesh, u, v, p, BCs, field="p")
+    grad_p_x, grad_p_y = compute_grad(mesh, soln, BCs, field="p")
     b_u = -grad_p_x * mesh.cell_areas
     b_v = -grad_p_y * mesh.cell_areas
 
     # velocity gradients for the explicit non-orthogonal correction in diffusive flux
-    grad_u_x, grad_u_y = compute_grad(mesh, u, v, p, BCs, field="u")
-    grad_v_x, grad_v_y = compute_grad(mesh, u, v, p, BCs, field="v")
+    grad_u_x, grad_u_y = compute_grad(mesh, soln, BCs, field="u")
+    grad_v_x, grad_v_y = compute_grad(mesh, soln, BCs, field="v")
 
 
     # ================== INTERNAL FACES ================== #
@@ -45,7 +46,7 @@ def build_momentum_matrix(iter, mesh, soln, mu, BCs, A_u_inv, A_v_inv):
         d_P_to_f = np.linalg.norm(face_centroid - cell_centroid_P)
         d_N_to_f = np.linalg.norm(face_centroid - cell_centroid_N)
 
-        # ---------------- Convective Flux (upwind) ---------------- #
+        # ---------------- Convective Flux (first-order upwind) ---------------- #
         # linear inteprolation for first iteration
         if iter == 0:
             u_f = linear_interp(u[cell_P], u[cell_N], d_P_to_f, d_N_to_f)
@@ -103,25 +104,28 @@ def build_momentum_matrix(iter, mesh, soln, mu, BCs, A_u_inv, A_v_inv):
             grad_v_y[cell_P], grad_v_y[cell_N],
         )
 
+        # effective viscosity (molecular + turbulent) at face (via linear interpolation)
+        mu_eff_face = linear_interp(mu_eff[cell_P], mu_eff[cell_N], d_P_to_f, d_N_to_f)
+
         # u-momentum — implicit orthogonal part
-        M_u[cell_P, cell_P] +=  mu * coeff_ortho_u
-        M_u[cell_P, cell_N] += -mu * coeff_ortho_u
-        M_u[cell_N, cell_N] +=  mu * coeff_ortho_u
-        M_u[cell_N, cell_P] += -mu * coeff_ortho_u
+        M_u[cell_P, cell_P] +=  mu_eff_face * coeff_ortho_u
+        M_u[cell_P, cell_N] += -mu_eff_face * coeff_ortho_u
+        M_u[cell_N, cell_N] +=  mu_eff_face * coeff_ortho_u
+        M_u[cell_N, cell_P] += -mu_eff_face * coeff_ortho_u
 
         # u-momentum — explicit non-orthogonal part
-        b_u[cell_P] +=  mu * explicit_non_ortho_u
-        b_u[cell_N] += -mu * explicit_non_ortho_u
+        b_u[cell_P] +=  mu_eff_face * explicit_non_ortho_u
+        b_u[cell_N] += -mu_eff_face * explicit_non_ortho_u
 
         # v-momentum — implicit orthogonal part
-        M_v[cell_P, cell_P] +=  mu * coeff_ortho_v
-        M_v[cell_P, cell_N] += -mu * coeff_ortho_v
-        M_v[cell_N, cell_N] +=  mu * coeff_ortho_v
-        M_v[cell_N, cell_P] += -mu * coeff_ortho_v
+        M_v[cell_P, cell_P] +=  mu_eff_face * coeff_ortho_v
+        M_v[cell_P, cell_N] += -mu_eff_face * coeff_ortho_v
+        M_v[cell_N, cell_N] +=  mu_eff_face * coeff_ortho_v
+        M_v[cell_N, cell_P] += -mu_eff_face * coeff_ortho_v
 
         # v-momentum — explicit non-orthogonal part
-        b_v[cell_P] +=  mu * explicit_non_ortho_v
-        b_v[cell_N] += -mu * explicit_non_ortho_v
+        b_v[cell_P] +=  mu_eff_face * explicit_non_ortho_v
+        b_v[cell_N] += -mu_eff_face * explicit_non_ortho_v
 
 
     # ================== BOUNDARY FACES ================== #
@@ -152,7 +156,7 @@ def build_momentum_matrix(iter, mesh, soln, mu, BCs, A_u_inv, A_v_inv):
 
         # ---------------- Diffusive Flux ---------------- #
         M_u_diff, M_v_diff, b_u_diff, b_v_diff = BCs[name].diffusive_face_flux(
-            mu,
+            mu_eff[cell],
             u_cell, v_cell,
             n_x, n_y,
             face_centroid, face_length,
