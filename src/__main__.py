@@ -14,6 +14,9 @@ from src.numerics import build_momentum_matrix, assemble_pressure_system, assemb
 #                           INPUTS                             #
 # ============================================================ #
 
+A_u_inv = np.zeros(n)
+A_v_inv = np.zeros(n)
+
 MESH_FILE = "data/meshes/n4412_225-65.msh"
 
 ITERS = 5000
@@ -90,8 +93,8 @@ for iter in range(ITERS):
         soln,
         TRANS_PROPS["mu"], 
         bc_data,
-        A_u_inv if iter > 0 else None,
-        A_v_inv if iter > 0 else None,
+        A_u_inve,
+        A_v_inv,
     )
 
     # [STEP 1a] split M into A (diagonal) and H (off-diagonal)
